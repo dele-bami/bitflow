@@ -102,3 +102,106 @@
     features-enabled: (list 10 bool),
   }
 )
+
+;; PRIVATE UTILITY FUNCTIONS
+
+;; Determines user tier based on total staked amount
+(define-private (get-tier-info (stake-amount uint))
+  (if (>= stake-amount u10000000)
+    {
+      tier-level: u3,
+      reward-multiplier: u200,
+    } ;; Platinum Tier: 10M+ STX, 2x rewards
+    (if (>= stake-amount u5000000)
+      {
+        tier-level: u2,
+        reward-multiplier: u150,
+      } ;; Gold Tier: 5M+ STX, 1.5x rewards
+      {
+        tier-level: u1,
+        reward-multiplier: u100,
+      } ;; Silver Tier: 1M+ STX, 1x rewards
+    )
+  )
+)
+
+;; Calculates time-lock bonus multiplier
+(define-private (calculate-lock-multiplier (lock-period uint))
+  (if (>= lock-period u8640) ;; 60-day lock period
+    u150 ;; 1.5x bonus multiplier
+    (if (>= lock-period u4320) ;; 30-day lock period
+      u125 ;; 1.25x bonus multiplier
+      u100 ;; No lock bonus
+    )
+  )
+)
+
+;; Computes accumulated rewards for staking position
+(define-private (calculate-rewards
+    (user principal)
+    (blocks uint)
+  )
+  (let (
+      (staking-position (unwrap! (map-get? StakingPositions user) u0))
+      (user-position (unwrap! (map-get? UserPositions user) u0))
+      (stake-amount (get amount staking-position))
+      (base-rate (var-get base-reward-rate))
+      (multiplier (get rewards-multiplier user-position))
+    )
+    ;; Formula: (stake * rate * multiplier * blocks) / total_blocks_per_year
+    (/ (* (* (* stake-amount base-rate) multiplier) blocks) u14400000)
+  )
+)
+
+;; Validates proposal description format
+(define-private (is-valid-description (desc (string-utf8 256)))
+  (and
+    (>= (len desc) u10) ;; Minimum 10 characters
+    (<= (len desc) u256) ;; Maximum 256 characters
+  )
+)
+
+;; Validates lock period options
+(define-private (is-valid-lock-period (lock-period uint))
+  (or
+    (is-eq lock-period u0) ;; No lock
+    (is-eq lock-period u4320) ;; 30-day lock
+    (is-eq lock-period u8640) ;; 60-day lock
+  )
+)
+
+;; Validates voting period duration
+(define-private (is-valid-voting-period (period uint))
+  (and
+    (>= period u100) ;; Minimum 100 blocks (~8 hours)
+    (<= period u2880) ;; Maximum 2880 blocks (~24 hours)
+  )
+)
+
+;; PUBLIC FUNCTIONS - CORE PROTOCOL OPERATIONS
+
+;; Initialize protocol with tier system configuration
+(define-public (initialize-contract)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-NOT-AUTHORIZED)
+    ;; Configure Silver Tier (Entry Level)
+    (map-set TierLevels u1 {
+      minimum-stake: u1000000, ;; 1M uSTX minimum
+      reward-multiplier: u100, ;; 1x base rewards
+      features-enabled: (list true false false false false false false false false false),
+    })
+    ;; Configure Gold Tier (Intermediate Level)
+    (map-set TierLevels u2 {
+      minimum-stake: u5000000, ;; 5M uSTX minimum
+      reward-multiplier: u150, ;; 1.5x rewards
+      features-enabled: (list true true true false false false false false false false),
+    })
+    ;; Configure Platinum Tier (Premium Level)
+    (map-set TierLevels u3 {
+      minimum-stake: u10000000, ;; 10M uSTX minimum
+      reward-multiplier: u200, ;; 2x rewards
+      features-enabled: (list true true true true true false false false false false),
+    })
+    (ok true)
+  )
+)
